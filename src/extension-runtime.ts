@@ -8,12 +8,14 @@ import {
 	type EditorHooks,
 	type PendingSubmission,
 } from "./editor-factory.ts";
+import { isScreenshotToolName } from "./path-utils.ts";
 import { PREFER_INLINE_SCREENSHOT_PROMPT } from "./prompt.ts";
 import { upgradeScreenshotToolResult } from "./tool-result-upgrader.ts";
 
 export type PiLike = {
 	on(event: string, handler: (event: any, ctx: ExtensionContextLike) => any): void;
 	sendUserMessage(content: string | ContentBlock[], options?: { deliverAs?: "steer" | "followUp" }): void;
+	getActiveTools(): string[];
 };
 
 export type ExtensionContextLike = {
@@ -98,6 +100,9 @@ export function registerImageAttachmentsExtension(pi: PiLike, deps: ExtensionRun
 	};
 
 	pi.on("before_agent_start", (event) => {
+		if (!pi.getActiveTools().some(isScreenshotToolName)) {
+			return undefined;
+		}
 		return {
 			systemPrompt: `${event.systemPrompt}\n\n${PREFER_INLINE_SCREENSHOT_PROMPT}`,
 		};

@@ -75,7 +75,7 @@ function createKeybindings(actions: string[] = ["tui.input.submit"]): { matches(
 	};
 }
 
-function createMockPi() {
+function createMockPi(activeTools: string[] = []) {
 	const handlers = new Map<string, Array<(event: any, ctx: ExtensionContextLike) => any>>();
 	const sentMessages: Array<{ content: unknown; options: unknown }> = [];
 	return {
@@ -89,6 +89,9 @@ function createMockPi() {
 			},
 			sendUserMessage(content: unknown, options?: unknown) {
 				sentMessages.push({ content, options });
+			},
+			getActiveTools() {
+				return activeTools;
 			},
 		},
 	};
@@ -115,24 +118,46 @@ function createContext(cwd: string, isIdle = true, initialEditorFactory?: Editor
 	return { ctx, widgets, getEditorFactory: () => editorFactory };
 }
 
-describe("extension-runtime", () => {
-	test("registers lifecycle handlers and prompt guidance", async () => {
-		const { pi, handlers } = createMockPi();
-		registerImageAttachmentsExtension(pi as any, {
-			BaseEditor: FakeBaseEditor as any,
-			resolveCwd: () => "/cwd",
-			looksLikeImagePath: () => false,
-			readImageContentFromPath: () => null,
-			loadImageContentFromPath: async () => null,
-		});
+function runtimeDeps() {
+	return {
+		BaseEditor: FakeBaseEditor as any,
+		resolveCwd: () => "/cwd",
+		looksLikeImagePath: () => false,
+		readImageContentFromPath: () => null,
+		loadImageContentFromPath: async () => null,
+	};
+}
 
-		const promptResult = await handlers
-			.get("before_agent_start")?.[0]?.({ systemPrompt: "Base prompt" }, createContext("/cwd").ctx);
-		expect(promptResult).toEqual({ systemPrompt: `Base prompt\n\n${PREFER_INLINE_SCREENSHOT_PROMPT}` });
+describe("extension-runtime", () => {
+	test("registers lifecycle handlers", () => {
+		const { pi, handlers } = createMockPi();
+		registerImageAttachmentsExtension(pi as any, runtimeDeps());
+
+		expect(handlers.has("before_agent_start")).toBe(true);
 		expect(handlers.has("session_start")).toBe(true);
 		expect(handlers.has("session_switch")).toBe(true);
 		expect(handlers.has("tool_result")).toBe(true);
 		expect(handlers.has("input")).toBe(true);
+	});
+
+	test("appends tagged screenshot guidance when a screenshot tool is active", async () => {
+		const { pi, handlers } = createMockPi(["read", "chrome_devtools_take_screenshot"]);
+		registerImageAttachmentsExtension(pi as any, runtimeDeps());
+
+		const promptResult = await handlers
+			.get("before_agent_start")?.[0]?.({ systemPrompt: "Base prompt" }, createContext("/cwd").ctx);
+		expect(promptResult).toEqual({ systemPrompt: `Base prompt\n\n${PREFER_INLINE_SCREENSHOT_PROMPT}` });
+		expect(PREFER_INLINE_SCREENSHOT_PROMPT.startsWith("<image_attachments>")).toBe(true);
+		expect(PREFER_INLINE_SCREENSHOT_PROMPT.endsWith("</image_attachments>")).toBe(true);
+	});
+
+	test("leaves the system prompt alone when no screenshot tool is active", async () => {
+		const { pi, handlers } = createMockPi(["read", "bash", "edit"]);
+		registerImageAttachmentsExtension(pi as any, runtimeDeps());
+
+		const promptResult = await handlers
+			.get("before_agent_start")?.[0]?.({ systemPrompt: "Base prompt" }, createContext("/cwd").ctx);
+		expect(promptResult).toBeUndefined();
 	});
 
 	test("keeps the previous editor across lifecycle reinstall while image hooks use the standard constructor", async () => {
